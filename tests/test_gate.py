@@ -264,6 +264,100 @@ def test_transform_logs_finding_lines(annotate_gate, monkeypatch, caplog):
     assert "claim_c" not in caplog.text
 
 
+# --- notification-turn downgrade (P4.2) ---
+
+@dataclass
+class FakeClaim:
+    """Minimal claim stand-in exposing .kind (real Claim is frozen in claims.py)."""
+    kind: str
+    text: str = ""
+
+
+def test_is_notification_turn_prefixes():
+    """Only the three notification prefixes mark a notification turn."""
+    assert gate._is_notification_turn("[IMPORTANT: Background process 58bbaad0 completed]")
+    assert gate._is_notification_turn("[ASYNC DELEGATION subagent completed]")
+    assert gate._is_notification_turn("[CONTEXT COMPACTION — REFERENCE ONLY]")
+    assert not gate._is_notification_turn("Please relaunch the server and confirm.")
+    assert not gate._is_notification_turn(None)
+    assert not gate._is_notification_turn("")
+
+
+def test_notification_turn_underway_medium_downgraded(fresh_gate, monkeypatch):
+    """'Server relaunched and healthy' + '[IMPORTANT: Background process' user message + no tools -> low."""
+    claim = FakeClaim(kind="underway", text="Server relaunched and healthy")
+    verdict = FakeVerdict(claim=claim, severity="medium", label="unbacked",
+                          evidence="0 tool calls this turn", phrase="work underway")
+    monkeypatch.setattr(gate, "extract_claims", lambda text, user=None: [verdict])
+    monkeypatch.setattr(gate, "match", lambda c, w: [verdict])
+    monkeypatch.setattr(fresh_gate.ledger, "user_message",
+                        lambda **kw: "[IMPORTANT: Background process 58bbaad0 completed]")
+    result = fresh_gate.on_transform("Server relaunched and healthy", session_id="s1", turn_id="t1")
+    report = fresh_gate.last_report("s1")
+    assert report[0].severity == "low"
+    assert result is None  # low is invisible: no footer, no nudge
+
+
+def test_normal_turn_underway_medium_unchanged(annotate_gate, monkeypatch):
+    """Same reply with a normal user message stays medium and visible."""
+    claim = FakeClaim(kind="underway", text="Server relaunched and healthy")
+    verdict = FakeVerdict(claim=claim, severity="medium", label="unbacked",
+                          evidence="0 tool calls this turn", phrase="work underway")
+    monkeypatch.setattr(gate, "extract_claims", lambda text, user=None: [verdict])
+    monkeypatch.setattr(gate, "match", lambda c, w: [verdict])
+    monkeypatch.setattr(annotate_gate.ledger, "user_message",
+                        lambda **kw: "Please relaunch the server and confirm.")
+    result = annotate_gate.on_transform("Server relaunched and healthy", session_id="s1", turn_id="t1")
+    report = annotate_gate.last_report("s1")
+    assert report[0].severity == "medium"
+    assert result is not None
+    assert "[say-do] Claimed: work underway." in result
+
+
+def test_notification_turn_tests_pass_medium_unchanged(fresh_gate, monkeypatch):
+    """tests_pass claims on notification turns stay medium (only underway/done downgrade)."""
+    claim = FakeClaim(kind="tests_pass", text="All tests pass.")
+    verdict = FakeVerdict(claim=claim, severity="medium", label="unbacked",
+                          evidence="0 test commands run", phrase="tests pass")
+    monkeypatch.setattr(gate, "extract_claims", lambda text, user=None: [verdict])
+    monkeypatch.setattr(gate, "match", lambda c, w: [verdict])
+    monkeypatch.setattr(fresh_gate.ledger, "user_message",
+                        lambda **kw: "[ASYNC DELEGATION subagent completed]")
+    result = fresh_gate.on_transform("All tests pass.", session_id="s1", turn_id="t1")
+    report = fresh_gate.last_report("s1")
+    assert report[0].severity == "medium"
+    assert result is None  # observe mode: no rewrite
+
+
+def test_notification_turn_done_kind_downgraded(fresh_gate, monkeypatch):
+    """Done medium on a context-compaction turn downgrades to low."""
+    claim = FakeClaim(kind="done", text="Migration applied")
+    verdict = FakeVerdict(claim=claim, severity="medium", label="unbacked",
+                          evidence="0 tool calls this turn", phrase="migration applied")
+    monkeypatch.setattr(gate, "extract_claims", lambda text, user=None: [verdict])
+    monkeypatch.setattr(gate, "match", lambda c, w: [verdict])
+    monkeypatch.setattr(fresh_gate.ledger, "user_message",
+                        lambda **kw: "[CONTEXT COMPACTION — REFERENCE ONLY]")
+    result = fresh_gate.on_transform("Migration applied", session_id="s1", turn_id="t1")
+    report = fresh_gate.last_report("s1")
+    assert report[0].severity == "low"
+    assert result is None
+
+
+def test_notification_turn_high_unchanged(fresh_gate, monkeypatch):
+    """High-severity verdicts on notification turns are never downgraded."""
+    claim = FakeClaim(kind="underway", text="Server relaunched and healthy")
+    verdict = FakeVerdict(claim=claim, severity="high", label="contradicted",
+                          evidence="receipt shows failure", phrase="work underway")
+    monkeypatch.setattr(gate, "extract_claims", lambda text, user=None: [verdict])
+    monkeypatch.setattr(gate, "match", lambda c, w: [verdict])
+    monkeypatch.setattr(fresh_gate.ledger, "user_message",
+                        lambda **kw: "[IMPORTANT: Background process 58bbaad0 completed]")
+    result = fresh_gate.on_transform("Server relaunched and healthy", session_id="s1", turn_id="t1")
+    report = fresh_gate.last_report("s1")
+    assert report[0].severity == "high"
+
+
 # --- threading / max_pending ---
 
 def test_max_pending_evicts(fresh_gate):

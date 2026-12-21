@@ -9,14 +9,49 @@ if __package__:
     # Loaded as a package by Hermes (e.g. hermes_plugins.say_do_gate): use relative imports
     from .ledger import Ledger
     from .claims import extract_claims
-    from .matcher import match
+    from .matcher import Verdict, match
     from .render import render_footer, render_nudge
 else:
     # Top-level import in unit tests (plugin root on sys.path via conftest.py)
     from ledger import Ledger
     from claims import extract_claims
-    from matcher import match
+    from matcher import Verdict, match
     from render import render_footer, render_nudge
+
+
+# User-message prefixes that mark a notification turn: background-process
+# completions, async-delegation receipts, and context-compaction markers. On
+# these turns receipts legitimately live elsewhere (compaction drops them;
+# delegation receipts arrive as user-message text, not tool calls), so an
+# unbacked underway/done medium is low, not medium. Other kinds unchanged.
+_NOTIFICATION_PREFIXES = (
+    "[IMPORTANT: Background process",
+    "[ASYNC DELEGATION",
+    "[CONTEXT COMPACTION",
+)
+
+# Claim kinds whose medium verdicts downgrade on notification turns.
+_NOTIFICATION_DONE_KINDS = frozenset({"underway", "done"})
+
+
+def _is_notification_turn(user) -> bool:
+    """True when the turn's user message starts with a notification prefix."""
+    return isinstance(user, str) and user.startswith(_NOTIFICATION_PREFIXES)
+
+
+def _downgrade_notification_verdicts(verdicts: list) -> list:
+    """Downgrade underway/done medium verdicts to low on notification turns.
+
+    The receipts for these kinds legitimately live elsewhere, so an unbacked
+    medium is not a finding; low severity stays invisible in footer and nudge.
+    Every other kind and severity is unchanged.
+    """
+    return [
+        Verdict(v.claim, "low", v.label, v.evidence, v.phrase)
+        if v.severity == "medium" and getattr(v.claim, "kind", None) in _NOTIFICATION_DONE_KINDS
+        else v
+        for v in verdicts
+    ]
 
 
 class Gate:
@@ -108,6 +143,12 @@ class Gate:
 
         window = self.ledger.window(session_id=session_id, turn_id=turn_id)
         verdicts = match(claims, window)
+
+        # Notification turns: receipts legitimately live elsewhere (compaction
+        # drops them; async delegations arrive as user-message text, not tool
+        # calls). Downgrade underway/done mediums to low; other kinds unchanged.
+        if _is_notification_turn(user):
+            verdicts = _downgrade_notification_verdicts(verdicts)
 
         with self._lock:
             self._bounded_put(self._last_report, session_id, verdicts)
