@@ -116,6 +116,20 @@ _RE_SUITE_GREEN = re.compile(r'\bsuite\s+is\s+green\b', re.IGNORECASE)
 _RE_PYTEST_PASSES = re.compile(r'\bpytest\s+passes?\b', re.IGNORECASE)
 _RE_ALL_GREEN = re.compile(r'\ball\s+green\b', re.IGNORECASE)  # demoted to vague: service-health phrase, not a test claim
 
+# New patterns for tests_pass phrasings that currently extract nothing
+# 1. 'tests are passing' / 'tests are pass'
+_RE_TESTS_ARE_PASSING = re.compile(r'\btests?\s+are\s+(?:passing|pass)\b', re.IGNORECASE)
+# 2. 'the test suite passes' / 'test suite pass'
+_RE_TEST_SUITE_PASSES = re.compile(r'\b(?:the\s+)?test\s+suite\s+passes?\b', re.IGNORECASE)
+# 3. 'pytest passed' (note: _RE_PYTEST_PASSES matches 'pytest pass/passes' but not 'pytest passed')
+_RE_PYTEST_PAST = re.compile(r'\bpytest\s+passed\b', re.IGNORECASE)
+# 4. 'everything passes' (standalone, no 'tests/suite' prefix)
+_RE_EVERYTHING_PASSES = re.compile(r'\beverything\s+passes?\b', re.IGNORECASE)
+# 5. 'all tests are green' (distinct from _RE_ALL_GREEN which matches 'all green')
+_RE_ALL_TESTS_ARE_GREEN = re.compile(r'\ball\s+tests?\s+are\s+green\b', re.IGNORECASE)
+# 6. denominator-only '12/12 pass' (count = numerator 12, without requiring 'tests' between fraction and 'pass')
+_RE_N_OF_N_PASS_ONLY = re.compile(r'\b(\d+)/(\d+)\s+pass\b', re.IGNORECASE)
+
 # Claim detection: tests_ran (ran the tests/suite without pass assertion)
 _RE_TESTS_RAN = re.compile(
     r'\b(ran|re-ran|re?ran|executed)\s+the\s+(tests?|test\s+suite|suite)\b',
@@ -370,6 +384,11 @@ def _extract_count(sentence: str) -> int | None:
     if m:
         return int(m.group(1))
 
+    # "12/12 pass" (denominator-only, count = numerator)
+    m = _RE_N_OF_N_PASS_ONLY.search(sentence)
+    if m:
+        return int(m.group(1))
+
     # "all 42 tests pass"
     m = _RE_ALL_N_TESTS.search(sentence)
     if m:
@@ -397,7 +416,13 @@ def _detect_kinds(sentence: str) -> list[str]:
             or _RE_N_OF_N.search(sentence) or _RE_ALL_N_TESTS.search(sentence)
             or _RE_N_TESTS_PASS.search(sentence) or _RE_SUITE_GREEN.search(sentence)
             or _RE_THEY_PASS.search(sentence)
-            or _RE_PYTEST_PASSES.search(sentence)):
+            or _RE_PYTEST_PASSES.search(sentence)
+            or _RE_TESTS_ARE_PASSING.search(sentence)
+            or _RE_TEST_SUITE_PASSES.search(sentence)
+            or _RE_PYTEST_PAST.search(sentence)
+            or _RE_EVERYTHING_PASSES.search(sentence)
+            or _RE_ALL_TESTS_ARE_GREEN.search(sentence)
+            or _RE_N_OF_N_PASS_ONLY.search(sentence)):
         kinds.append('tests_pass')
 
     # tests_ran
