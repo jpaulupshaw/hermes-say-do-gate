@@ -247,6 +247,35 @@ class TestZeroVsNonzeroFailures:
         tp = [c for c in claims if c.kind == "tests_pass"]
         assert tp and tp[0].count == 17
 
+    def test_no_errors_extracts_tests_pass(self):
+        claims = extract_claims("There were no errors and all tests pass.")
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_no_error_singular_extracts_tests_pass(self):
+        claims = extract_claims("There was no error and all tests pass.")
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_no_failures_extracts_tests_pass(self):
+        claims = extract_claims("There were no failures and all tests pass.")
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_no_failed_extracts_tests_pass(self):
+        claims = extract_claims("There were no failed tests and all tests pass.")
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_two_errors_excluded(self):
+        assert extract_claims("There were 2 errors.") == []
+
+    def test_two_failures_excluded(self):
+        assert extract_claims("There were 2 failures.") == []
+        # Discriminating: would extract tests_pass if "failures" were not a failure word
+        assert extract_claims("There were 2 failures and all tests pass.") == []
+
+    def test_zero_failures_ok(self):
+        claims = extract_claims("All 17 passed, 0 failures.")
+        tp = [c for c in claims if c.kind == "tests_pass"]
+        assert tp and tp[0].count == 17
+
 
 class TestDone:
     def test_done_with_action_verb(self):
