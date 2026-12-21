@@ -166,7 +166,9 @@ _RE_FILE_WRITTEN_PASSIVE = re.compile(
 _RE_DEPLOYED = re.compile(
     r'\b(?:re)?deployed\b|\bro(lled|lls)\s+out\b|\bpushed\s+to\s+prod(?:uction)?\b'
     r'|\bmigration\s+(applied|ran)\b|\b(ran|re-ran|re?ran)\s+the\s+migration\b'
-    r'|\brestarted\s+(the\s+)?service\b|\bservice\s+has\s+been\s+restarted\b',
+    r'|\brestarted\s+(the\s+)?service\b|\bservice\s+has\s+been\s+restarted\b'
+    r'|' + _I_SUBJ + r'(?:migrated|migrate)\b'
+    r'|^(?:migrated|migrate)\b',
     re.IGNORECASE
 )
 
