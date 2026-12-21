@@ -93,8 +93,8 @@ _RE_NEGATION = re.compile(
     r"\b(don'?t|doesn'?t|didn'?t|haven'?t|hasn'?t|isn'?t|aren'?t|not|never|no\s+longer)\b",
     re.IGNORECASE
 )
-# Failure words (checked separately for "0 " or "zero " prefix)
-_RE_FAILURE = re.compile(r'\b(failed|failing|fails|errors?)\b', re.IGNORECASE)
+# Failure words (checked separately for "0 ", "zero " or "no " prefix)
+_RE_FAILURE = re.compile(r'\b(failed|failing|fails|failures?|errors?)\b', re.IGNORECASE)
 
 # Claim detection: tests_pass
 _RE_TESTS_PASS_VERBS = re.compile(r'\btests?\s+(pass|passed|passing)\b', re.IGNORECASE)
