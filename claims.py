@@ -320,11 +320,13 @@ def _is_excluded(sentence: str) -> bool:
 
 
 def _extract_target_file(sentence: str) -> str | None:
-    """Extract file target: backtick content first, then path-like token."""
-    # Backtick content
-    bt_match = _RE_BACKTICKS.search(sentence)
-    if bt_match:
-        target = bt_match.group(1).strip()
+    """Extract file target: first path-like backtick, else first backtick, then path-like token."""
+    # Backtick content: prefer the first whose content looks like a path
+    # (contains "/" or a dotted extension with a letter, per _RE_PATH_TOKEN);
+    # fall back to the first backtick only if none is path-like.
+    bts = [t for t in (m.group(1).strip() for m in _RE_BACKTICKS.finditer(sentence)) if t]
+    if bts:
+        target = next((t for t in bts if _RE_PATH_TOKEN.fullmatch(t)), bts[0])
         # Strip trailing punctuation
         target = target.rstrip('.,;:)!')
         return target[:200] if target else None
