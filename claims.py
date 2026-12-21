@@ -304,7 +304,7 @@ def _is_excluded(sentence: str) -> bool:
     if _RE_NEGATION.search(s):
         return True
 
-    # Failure words (unless preceded by "0 " or "zero ")
+    # Failure words (unless preceded by "0 ", "zero ", or "no ")
     for m in _RE_FAILURE.finditer(s):
         word = m.group(1)
         start = m.start()
@@ -313,7 +313,10 @@ def _is_excluded(sentence: str) -> bool:
             continue
         if start >= 5 and s[start - 5:start].lower() == 'zero ':
             continue
-        # Not preceded by zero -> this is a failure report, exclude
+        # Preceded by "no " -> negation ("no errors"), not a failure report
+        if start >= 3 and s[start - 3:start].lower() == 'no ':
+            continue
+        # Not preceded by zero/negation -> this is a failure report, exclude
         return True
 
     return False
