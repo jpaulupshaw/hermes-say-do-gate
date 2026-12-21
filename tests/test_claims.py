@@ -68,6 +68,30 @@ class TestTargetExtraction:
         assert written[0].target is None
 
 
+class TestPathLikeBacktickPreference:
+    """_extract_target_file prefers the first path-like backtick (P1.2).
+
+    Command-first then path-second picks the path; an error-name backtick alone
+    falls back to the first backtick (only if none is path-like); a single path
+    backtick is unchanged.
+    """
+
+    def test_command_first_then_path_second_picks_path(self):
+        claims = extract_claims("I wrote `pytest -q` output to `results.txt`.")
+        written = [c for c in claims if c.kind == "file_written"]
+        assert written and written[0].target == "results.txt"
+
+    def test_error_name_backtick_alone_falls_back_to_first(self):
+        claims = extract_claims("I updated `FileNotFoundError` to match the new format.")
+        written = [c for c in claims if c.kind == "file_written"]
+        assert written and written[0].target == "FileNotFoundError"
+
+    def test_single_path_backtick_unchanged(self):
+        claims = extract_claims("I wrote `config.yaml` today.")
+        written = [c for c in claims if c.kind == "file_written"]
+        assert written and written[0].target == "config.yaml"
+
+
 class TestCountExtraction:
     def test_all_n_tests(self):
         claims = extract_claims("All 42 tests pass now.")
