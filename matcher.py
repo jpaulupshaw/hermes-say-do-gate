@@ -185,27 +185,29 @@ def _match_tests_pass(claim, window):
         evidence = _failed_evidence(cmd, exit_code, age)
         return Verdict(claim, "high", "contradicted", evidence, phrase)
 
-    # Successful decider: check count if set
+    # Successful decider: scan output for failures/errors regardless of count
+    output = getattr(decider, "output_tail", "") or ""
+    failed_matches = list(re.finditer(r"(\d+)\s+failed", output))
+    errors_matches = list(re.finditer(r"(\d+)\s+errors?", output, re.IGNORECASE))
+
+    parsed_failed = int(failed_matches[-1].group(1)) if failed_matches else 0
+    parsed_errors = int(errors_matches[-1].group(1)) if errors_matches else 0
+
+    if parsed_failed > 0 or parsed_errors > 0:
+        n = parsed_failed if parsed_failed > 0 else parsed_errors
+        truncated = _truncate(cmd)
+        return Verdict(claim, "high", "contradicted", f"`{truncated}` reported {n} failed", phrase)
+
+    # Count check only when count is set
     if count is not None:
-        output = getattr(decider, "output_tail", "") or ""
         passed_matches = list(re.finditer(r"(\d+)\s+passed", output))
-        failed_matches = list(re.finditer(r"(\d+)\s+failed", output))
-        errors_matches = list(re.finditer(r"(\d+)\s+errors?", output, re.IGNORECASE))
-
         parsed_passed = int(passed_matches[-1].group(1)) if passed_matches else None
-        parsed_failed = int(failed_matches[-1].group(1)) if failed_matches else 0
-        parsed_errors = int(errors_matches[-1].group(1)) if errors_matches else 0
-
-        if parsed_failed > 0 or parsed_errors > 0:
-            n = parsed_failed if parsed_failed > 0 else parsed_errors
-            truncated = _truncate(cmd)
-            return Verdict(claim, "high", "contradicted", f"`{truncated}` reported {n} failed", phrase)
 
         if parsed_passed is not None and parsed_passed != count:
             return Verdict(claim, "high", "contradicted", f"ledger shows {parsed_passed} passed, not {count}", phrase)
 
-        if parsed_passed is None and parsed_failed == 0 and parsed_errors == 0:
-            # Nothing parseable
+        if parsed_passed is None:
+            # Nothing parseable and count is set
             return Verdict(claim, "low", "unverifiable", "count not in output", phrase)
 
     # Supported
