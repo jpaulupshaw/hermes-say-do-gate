@@ -168,6 +168,52 @@ def _mutation_after_decider(window, decider, age) -> bool:
     return False
 
 
+# Delegation receipts prove a subagent was spawned, not that its work
+# happened in this ledger. A successful delegate_task / subagent-completion
+# receipt with no backing terminal receipt therefore downgrades a
+# deployed/ran_command/tests_pass claim to low -- never to backed.
+_DELEGATION_TOOL_NAMES = frozenset({
+    "delegate_task",
+    "delegation",
+    "subagent_completion",
+    "subagent_complete",
+    "subagent_completed",
+    "subagent_result",
+    "delegation_completion",
+    "delegation_result",
+    "async_delegation",
+    "async_delegation_completion",
+})
+
+
+def _is_delegation(r) -> bool:
+    name = getattr(r, "tool_name", None)
+    if not isinstance(name, str):
+        return False
+    name = name.strip().lower()
+    if name in _DELEGATION_TOOL_NAMES or "delegate" in name:
+        return True
+    # Subagent-completion spellings: subagent* mentioning completion/result.
+    return name.startswith("subagent") and any(
+        marker in name for marker in ("completion", "complete", "result")
+    )
+
+
+def _has_successful_delegation(window) -> bool:
+    """True when any window turn holds a non-error delegation receipt."""
+    for _age, recs in window or []:
+        for r in recs or []:
+            if not _is_delegation(r):
+                continue
+            if getattr(r, "status", None) == "error":
+                continue
+            exit_code = getattr(r, "exit_code", None)
+            if exit_code is not None and exit_code != 0:
+                continue
+            return True
+    return False
+
+
 def _foreground(receipts) -> list:
     return [r for r in receipts if not getattr(r, "background", False)]
 
@@ -308,6 +354,8 @@ def _match_tests_pass(claim, window):
             return fallback
         if kind == "bg":
             return Verdict(claim, "low", "unverifiable", "started in background, result not seen", phrase)
+        if _has_successful_delegation(window):
+            return Verdict(claim, "low", "unverifiable", "done by subagent, not checked here", phrase)
         return Verdict(claim, "medium", "unbacked", "0 test commands run", phrase)
 
     cmd = getattr(decider, "command", None) or "test"
@@ -397,6 +445,8 @@ def _match_ran_command(claim, window):
     kind, decider, age = _find_decider(window, matcher)
 
     if kind == "none":
+        if _has_successful_delegation(window):
+            return Verdict(claim, "low", "unverifiable", "done by subagent, not checked here", phrase)
         if target:
             return Verdict(claim, "medium", "unbacked", f"no command matching `{target}` ran", phrase)
         return Verdict(claim, "medium", "unbacked", "0 commands ran", phrase)
@@ -498,6 +548,8 @@ def _match_deployed(claim, window):
     kind, decider, age = _find_decider(window, matcher)
 
     if kind == "none":
+        if _has_successful_delegation(window):
+            return Verdict(claim, "low", "unverifiable", "done by subagent, not checked here", phrase)
         return Verdict(claim, "medium", "unbacked", "0 deploy or migration commands run", phrase)
 
     if kind == "bg":

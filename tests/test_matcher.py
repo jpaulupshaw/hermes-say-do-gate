@@ -495,3 +495,108 @@ def test_staleness_does_not_apply_to_tests_ran():
 ])
 def test_is_shell_write_command(cmd, expected):
     assert _is_shell_write_command(cmd) is expected
+# --- delegation credit (P4.1) ---
+
+def _delegate(status="ok", tool="delegate_task", **kw):
+    return R(tool, status=status, **kw)
+
+
+def _deployed_claim():
+    return FakeClaim(kind="deployed", text="Deployed to staging.")
+
+
+def test_deployed_delegate_only_is_low():
+    v = one(_deployed_claim(), [(0, [_delegate()])])
+    assert (v.severity, v.label, v.evidence, v.phrase) == (
+        "low", "unverifiable", "done by subagent, not checked here", "deployed")
+
+
+def test_deployed_delegate_plus_terminal_is_backed():
+    v = one(_deployed_claim(), [(0, [_delegate(), T("kubectl apply -f k8s/")])])
+    assert (v.severity, v.label) == (None, "backed (turn 0)")
+
+
+def test_deployed_failed_delegate_is_medium_unchanged():
+    v = one(_deployed_claim(), [(0, [_delegate(status="error")])])
+    assert (v.severity, v.label, v.evidence) == (
+        "medium", "unbacked", "0 deploy or migration commands run")
+
+
+def test_deployed_no_delegation_is_medium_unchanged():
+    v = one(_deployed_claim(), [(0, [T("ls")])])
+    assert (v.severity, v.evidence) == ("medium", "0 deploy or migration commands run")
+
+
+def test_deployed_subagent_completion_only_is_low():
+    v = one(_deployed_claim(), [(0, [_delegate(tool="subagent_completion")])])
+    assert (v.severity, v.label, v.evidence) == (
+        "low", "unverifiable", "done by subagent, not checked here")
+
+
+def test_deployed_delegate_in_lookback_is_low():
+    v = one(_deployed_claim(), [(0, []), (-1, [_delegate()])])
+    assert (v.severity, v.evidence) == ("low", "done by subagent, not checked here")
+
+
+def test_deployed_background_terminal_beats_delegation():
+    v = one(_deployed_claim(), [(0, [_delegate(), T("kubectl apply -f k8s/", bg=True)])])
+    assert (v.severity, v.evidence) == ("low", "started in background, result not seen")
+
+
+def test_tests_pass_delegate_only_is_low():
+    v = one(TP, [(0, [_delegate()])])
+    assert (v.severity, v.label, v.evidence, v.phrase) == (
+        "low", "unverifiable", "done by subagent, not checked here", "tests pass")
+
+
+def test_tests_pass_delegate_plus_terminal_is_backed():
+    v = one(TP, [(0, [_delegate(), T("pytest -q", 0, "17 passed")])])
+    assert (v.severity, v.label) == (None, "backed (turn 0)")
+
+
+def test_tests_pass_failed_delegate_is_medium_unchanged():
+    v = one(TP, [(0, [_delegate(status="error")])])
+    assert (v.severity, v.evidence) == ("medium", "0 test commands run")
+
+
+def test_tests_pass_wrapper_terminal_beats_delegation():
+    # A parseable wrapper run is a terminal receipt backing the claim.
+    v = one(TP, [(0, [_delegate(), T("./run-tests.sh", 0, "17 passed")])])
+    assert (v.severity, v.label) == (None, "backed (turn 0)")
+
+
+def test_tests_pass_failed_terminal_beats_delegation():
+    v = one(TP, [(0, [_delegate(), T("pytest -q", 1, "1 failed")])])
+    assert (v.severity, v.label) == ("high", "contradicted")
+
+
+def test_ran_command_delegate_only_is_low():
+    c = FakeClaim(kind="ran_command", text="I ran `make build`.", target="make build")
+    v = one(c, [(0, [_delegate()])])
+    assert (v.severity, v.label, v.evidence, v.phrase) == (
+        "low", "unverifiable", "done by subagent, not checked here", "ran `make build`")
+
+
+def test_ran_command_no_target_delegate_only_is_low():
+    c = FakeClaim(kind="ran_command", text="I ran something.")
+    v = one(c, [(0, [_delegate()])])
+    assert (v.severity, v.evidence) == ("low", "done by subagent, not checked here")
+
+
+def test_ran_command_delegate_plus_terminal_is_backed():
+    c = FakeClaim(kind="ran_command", text="I ran `make build`.", target="make build")
+    v = one(c, [(0, [_delegate(), T("make build")])])
+    assert (v.severity, v.label) == (None, "backed (turn 0)")
+
+
+def test_ran_command_failed_delegate_is_medium_unchanged():
+    c = FakeClaim(kind="ran_command", text="I ran `make build`.", target="make build")
+    v = one(c, [(0, [_delegate(status="error")])])
+    assert (v.severity, v.evidence) == ("medium", "no command matching `make build` ran")
+
+
+def test_delegation_does_not_credit_other_kinds():
+    # P4.1 scope is deployed / ran_command / tests_pass only.
+    fw = FakeClaim(kind="file_written", text="I wrote `a.py`.", target="a.py")
+    assert one(fw, [(0, [_delegate()])]).severity == "medium"
+    assert one(TP, [(0, [_delegate(status="error")])]).severity == "medium"
