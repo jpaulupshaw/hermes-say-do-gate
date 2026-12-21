@@ -8,7 +8,26 @@ from pathlib import Path
 import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-UPSTREAM = Path((Path(os.environ["SAYDO_UPSTREAM"]) if "SAYDO_UPSTREAM" in os.environ else PLUGIN_ROOT.parent / "upstream"))
+
+
+def _resolve_upstream() -> Path:
+    """Resolve the isolated upstream tree: SAYDO_UPSTREAM env, else walk up to find 'upstream'.
+
+    The walk-up is what makes the suite self-contained: it locates the same upstream
+    whether invoked from the main checkout (say-do-gate/tests -> ../upstream) or from a
+    nested worktree (say-do-gate/.worktrees/<id>/tests -> ../../../upstream).
+    """
+    if "SAYDO_UPSTREAM" in os.environ:
+        return Path(os.environ["SAYDO_UPSTREAM"])
+    here = Path(__file__).resolve().parent
+    for candidate in (here, *here.parents):
+        upstream = candidate / "upstream"
+        if upstream.is_dir():
+            return upstream
+    raise FileNotFoundError(f"Could not locate an 'upstream' directory above {here}")
+
+
+UPSTREAM = _resolve_upstream()
 
 # Files to copy into the temp plugin dir: plugin.yaml + every root-level .py (picks up new modules)
 PLUGIN_FILES = ["plugin.yaml", *sorted(p.name for p in PLUGIN_ROOT.glob("*.py"))]
@@ -128,8 +147,17 @@ plugins:
 
 def test_doctor_exits_zero(tmp_path):
     """hermes plugins doctor exits 0 on the plugin root."""
+    # Self-contained: -I ignores PYTHONPATH, so the isolated upstream is inserted explicitly
+    # before hermes_cli.main runs. This makes the suite locate the same upstream whether invoked
+    # from the main checkout (say-do-gate/tests -> ../upstream) or from a nested worktree.
+    upstream = str(UPSTREAM)
+    code = (
+        f"import sys; sys.path.insert(0, {upstream!r}); "
+        f"sys.argv = ['hermes_cli.main', 'plugins', 'doctor', {str(PLUGIN_ROOT)!r}, '--ci']; "
+        "from hermes_cli.main import main; main()"
+    )
     proc = subprocess.run(
-        [sys.executable, "-I", "-m", "hermes_cli.main", "plugins", "doctor", str(PLUGIN_ROOT), "--ci"],
+        [sys.executable, "-I", "-c", code],
         env={**os.environ, "HERMES_HOME": str(tmp_path)},
         capture_output=True,
         text=True,
@@ -152,9 +180,15 @@ plugins:
     dest = tmp_path / "plugins" / "say-do-gate"
     dest.mkdir(parents=True, exist_ok=True)
 
-    # Run a subprocess that prints where hermes_cli is loaded from
-    # No sys.path insert: this proves the venv's own install resolves to the isolated upstream.
-    code = "import hermes_cli; print(hermes_cli.__file__)"
+    # Run a subprocess that prints where hermes_cli is loaded from.
+    # Self-contained: -I ignores PYTHONPATH, so the isolated upstream is inserted explicitly.
+    # This proves the suite locates the same upstream whether invoked from the main checkout
+    # (say-do-gate/tests -> ../upstream) or from a nested worktree.
+    upstream = str(UPSTREAM)
+    code = (
+        f"import sys; sys.path.insert(0, {upstream!r}); "
+        "import hermes_cli; print(hermes_cli.__file__)"
+    )
 
     proc = subprocess.run(
         [sys.executable, "-I", "-c", code],

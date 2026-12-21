@@ -15,11 +15,31 @@ from pathlib import Path
 import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-UPSTREAM = Path((Path(os.environ["SAYDO_UPSTREAM"]) if "SAYDO_UPSTREAM" in os.environ else PLUGIN_ROOT.parent / "upstream"))
+
+
+def _resolve_upstream() -> Path:
+    """Resolve the isolated upstream tree: SAYDO_UPSTREAM env, else walk up to find 'upstream'.
+
+    The walk-up is what makes the suite self-contained: it locates the same upstream
+    whether invoked from the main checkout (say-do-gate/tests -> ../upstream) or from a
+    nested worktree (say-do-gate/.worktrees/<id>/tests -> ../../../upstream).
+    """
+    if "SAYDO_UPSTREAM" in os.environ:
+        return Path(os.environ["SAYDO_UPSTREAM"])
+    here = Path(__file__).resolve().parent
+    for candidate in (here, *here.parents):
+        upstream = candidate / "upstream"
+        if upstream.is_dir():
+            return upstream
+    raise FileNotFoundError(f"Could not locate an 'upstream' directory above {here}")
+
+
+UPSTREAM = _resolve_upstream()
 
 DRIVER = textwrap.dedent(r'''
     import json, sys
     from types import SimpleNamespace
+    sys.path.insert(0, sys.argv[2])  # upstream tree, inserted by the driver: self-contained
     from hermes_cli.plugins import discover_plugins
     from hermes_cli.plugins_dispatch import held_stream_transforms
     from hermes_cli.lifecycle import invoke_hook
@@ -60,7 +80,7 @@ def run(tmp_path, mode, steps, session="e2e"):
     env["HERMES_HOME"] = str(home)
     spec = tmp_path / "spec.json"
     spec.write_text(json.dumps({"session": session, "steps": steps}), encoding="utf-8")
-    p = subprocess.run([sys.executable, "-c", DRIVER, str(spec)],
+    p = subprocess.run([sys.executable, "-c", DRIVER, str(spec), str(UPSTREAM)],
                        capture_output=True, text=True, env=env, cwd=str(tmp_path), timeout=120)
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("E2E:")), None)
     assert line, f"driver failed rc={p.returncode}\nSTDERR:\n{p.stderr[-3000:]}"
