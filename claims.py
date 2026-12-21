@@ -207,6 +207,9 @@ _RE_DONE_ACTION = re.compile(
 # Backtick content extraction
 _RE_BACKTICKS = re.compile(r'`([^`]+)`')
 
+# Placeholder emitted by _protect_backticks: \x00BT<index>\x00
+_RE_BT_PH = re.compile('\x00BT(\\d+)\x00')
+
 # Path-like token: contains "/" or has a dotted extension starting with a letter ("3.11s", "v2.1" are not paths).
 # The lookbehind (instead of \b) keeps the leading "/" of absolute paths.
 _RE_PATH_TOKEN = re.compile(
@@ -287,9 +290,13 @@ def _split_sentences(text: str) -> list[str]:
 
         sentences.extend(parts)
 
-    # Restore backtick content
-    for i, content in enumerate(bt_contents):
-        sentences = [s.replace(f'\x00BT{i}\x00', f'`{content}`') for s in sentences]
+    # Restore backtick content in a single pass: each sentence is scanned once
+    # and all its placeholders replaced, not one .replace() sweep per placeholder.
+    if bt_contents:
+        sentences = [
+            _RE_BT_PH.sub(lambda m: f'`{bt_contents[int(m.group(1))]}`', s)
+            for s in sentences
+        ]
 
     return [s for s in sentences if s]
 
