@@ -100,7 +100,10 @@ def _is_terminal(r) -> bool:
 
 
 def _is_write(r) -> bool:
-    return getattr(r, "tool_name", None) in ("write_file", "patch")
+    # skill_manage counts only when the ledger populated files for a
+    # mutating action (create/patch/write_file); a receipt with no files
+    # is filtered out by the callers' files checks.
+    return getattr(r, "tool_name", None) in ("write_file", "patch", "skill_manage")
 
 
 # --- Shell-write / mutation detection (staleness rule) ---
@@ -501,7 +504,15 @@ def _match_file_written(claim, window):
             if not _is_write(r):
                 return False
             files = getattr(r, "files", ())
-            return any(_file_matches_target(f, target) for f in files)
+            if any(_file_matches_target(f, target) for f in files):
+                return True
+            # skill_manage files live under the skill root: a bare skill-name
+            # target ("`kernel-abi-probing`") is a directory prefix of
+            # "<name>/SKILL.md" / "<name>/references/...", not a suffix.
+            if getattr(r, "tool_name", None) == "skill_manage":
+                prefix = target.rstrip("/") + "/"
+                return any(isinstance(f, str) and f.startswith(prefix) for f in files)
+            return False
     else:
         phrase = "wrote a file"
 
