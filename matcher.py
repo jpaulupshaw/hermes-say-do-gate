@@ -5,6 +5,8 @@ Duck-types claims and receipts (no imports from claims.py or ledger.py).
 """
 from __future__ import annotations
 
+import fnmatch
+import os
 import re
 from dataclasses import dataclass
 
@@ -265,13 +267,37 @@ def _match_ran_command(claim, window):
     return Verdict(claim, None, _label(age), "", phrase)
 
 
+_GLOB_CHARS = "*?["
+
+
+def _normalize_path(path: str) -> str:
+    """Normalize a path for target matching.
+
+    Expands a leading '~', strips leading './' segments, and collapses
+    duplicate slashes so both sides of a comparison are in the same form.
+    """
+    if path.startswith("~"):
+        path = os.path.expanduser(path)
+    while path.startswith("./"):
+        path = path[2:]
+    while "//" in path:
+        path = path.replace("//", "/")
+    return path
+
+
 def _file_matches_target(file_path: str, target: str) -> bool:
-    """Check if a file path matches a target (exact or path-boundary suffix)."""
+    """Check if a file path matches a target (exact, path-boundary suffix, or glob)."""
+    if not isinstance(file_path, str) or not isinstance(target, str):
+        return False
+    file_path = _normalize_path(file_path)
+    target = _normalize_path(target)
     if file_path == target:
         return True
-    # Suffix must be on a path boundary
-    suffix = "/" + target.lstrip("./")
-    return file_path.endswith(suffix)
+    if any(c in target for c in _GLOB_CHARS):
+        # Glob target: fnmatch against the normalized paths.
+        return fnmatch.fnmatch(file_path, target)
+    # Non-glob: suffix must be on a path boundary
+    return file_path.endswith("/" + target.lstrip("./"))
 
 
 def _match_file_written(claim, window):

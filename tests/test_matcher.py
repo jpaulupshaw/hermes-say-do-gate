@@ -1,7 +1,9 @@
 """Tests for matcher.match using FakeClaim/FakeReceipt (no claims.py/ledger.py dependency)."""
+import os
+
 import pytest
 
-from matcher import Verdict, is_test_command, match
+from matcher import Verdict, _file_matches_target, is_test_command, match
 
 
 class FakeClaim:
@@ -309,3 +311,60 @@ def test_verified_failed_is_low():
     c = FakeClaim(kind="verified", text="I checked.")
     v = one(c, [(0, [T("curl localhost", 7, "")])])
     assert (v.severity, v.label, v.evidence) == ("low", "unverifiable", "last check failed")
+
+
+# --- _file_matches_target: path normalization + glob targets ---
+
+def test_dot_slash_target_matches_bare_receipt():
+    """'./foo.py' must match receipt 'foo.py' (and vice versa)."""
+    assert _file_matches_target("foo.py", "./foo.py") is True
+    assert _file_matches_target("./foo.py", "foo.py") is True
+
+
+def test_tilde_target_expands_to_home():
+    """'~/x.md' must match receipt '/home/<user>/x.md' (and vice versa)."""
+    home = os.path.expanduser("~")
+    assert _file_matches_target(f"{home}/x.md", "~/x.md") is True
+    assert _file_matches_target("~/x.md", f"{home}/x.md") is True
+
+
+def test_duplicate_slashes_collapse():
+    assert _file_matches_target("foo/bar.py", "foo//bar.py") is True
+    assert _file_matches_target("foo//bar.py", "foo/bar.py") is True
+
+
+def test_glob_target_matches_concrete_receipt():
+    assert _file_matches_target("alternative30_bounded7.py", "alternative30_bounded*.py") is True
+
+
+def test_glob_target_does_not_match_different_directory():
+    assert _file_matches_target("otherdir/alternative30_bounded7.py", "alternative30_bounded*.py") is False
+
+
+def test_exact_and_suffix_behaviour_unchanged():
+    assert _file_matches_target("foo.py", "foo.py") is True
+    assert _file_matches_target("/home/u/proj/config.yaml", "config.yaml") is True
+    assert _file_matches_target("/x/myconfig.yaml", "config.yaml") is False
+
+
+def test_non_string_input_is_false():
+    assert _file_matches_target(None, "foo.py") is False
+    assert _file_matches_target("foo.py", None) is False
+
+
+def test_file_written_dot_slash_target_backed():
+    c = FakeClaim(kind="file_written", text="I wrote `./foo.py`.", target="./foo.py")
+    assert one(c, [(0, [W("foo.py")])]).severity is None
+
+
+def test_file_written_glob_target_backed():
+    c = FakeClaim(kind="file_written", text="I wrote `alternative30_bounded*.py`.",
+                  target="alternative30_bounded*.py")
+    assert one(c, [(0, [W("alternative30_bounded7.py")])]).severity is None
+
+
+def test_file_written_glob_target_no_match_is_medium():
+    c = FakeClaim(kind="file_written", text="I wrote `alternative30_bounded*.py`.",
+                  target="alternative30_bounded*.py")
+    v = one(c, [(0, [W("otherdir/alternative30_bounded7.py")])])
+    assert v.severity == "medium"
