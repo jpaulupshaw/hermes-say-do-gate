@@ -261,6 +261,20 @@ def test_underway_done_current_turn_only():
         assert one(c, [(0, [T("sleep 1", 0, "", bg=True)])]).severity is None
 
 
+def test_underway_done_requires_non_error_receipt():
+    """A failed tool call does not back an underway/done claim."""
+    for kind in ("underway", "done"):
+        c = FakeClaim(kind=kind, text="Running it now.")
+        # One ok receipt in the current turn -> backed.
+        assert one(c, [(0, [T("sleep 1", 0, "")])]).severity is None, kind
+        # One error receipt -> medium "0 successful tool calls this turn".
+        v = one(c, [(0, [T("sleep 1", 1, "")])])
+        assert (v.severity, v.evidence) == ("medium", "0 successful tool calls this turn"), kind
+        # No current-turn receipts -> medium unchanged (lookback doesn't count).
+        v = one(c, [(0, []), (-1, [T("pytest", 0, "1 passed")])])
+        assert (v.severity, v.evidence) == ("medium", "0 tool calls this turn"), kind
+
+
 # --- vague ---
 
 def test_vague_is_low():

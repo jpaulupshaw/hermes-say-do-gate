@@ -556,8 +556,14 @@ def _match_underway_or_done(claim, window):
     if window:
         age0 = window[0][1]
         if age0:
-            # Any receipt supports (any tool, any status, background ok)
-            return Verdict(claim, None, "backed (turn 0)", "", phrase)
+            # Require at least one non-error receipt: a failed tool call does
+            # not support an underway/done claim.
+            ok = [r for r in age0 if getattr(r, "status", None) != "error"]
+            if ok:
+                # Any non-error receipt supports (any tool, background ok)
+                return Verdict(claim, None, "backed (turn 0)", "", phrase)
+            # Turn has receipts but all failed -> medium
+            return Verdict(claim, "medium", "unbacked", "0 successful tool calls this turn", phrase)
 
     return Verdict(claim, "medium", "unbacked", "0 tool calls this turn", phrase)
 
