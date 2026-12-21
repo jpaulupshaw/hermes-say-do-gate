@@ -103,6 +103,71 @@ def _is_write(r) -> bool:
     return getattr(r, "tool_name", None) in ("write_file", "patch")
 
 
+# --- Shell-write / mutation detection (staleness rule) ---
+
+# Quoted spans are stripped before scanning: a '>' or '-i' inside a quoted
+# string is data, not a write. Redirects to pseudo-devices discard output
+# rather than mutating a file, so they do not count.
+_QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+_TEE_RE = re.compile(r"(?:^|[|;&\n]\s*)(?:sudo\s+)?tee\b", re.IGNORECASE)
+_SED_IN_PLACE_RE = re.compile(
+    r"(?<![\w.-])\w*sed\b[^\n;&|]*?(?:--in-place(?:=\S*)?|-[A-Za-z]*i[A-Za-z0-9._-]*?(?:\s|$))",
+    re.IGNORECASE,
+)
+_REDIRECT_RE = re.compile(r"(?<![<>])(?:&>>?|>>?)(?![=>&])")
+_NON_FILE_REDIRECT_TARGETS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
+
+
+def _is_shell_write_command(cmd) -> bool:
+    """True when a terminal command writes a file via redirect, tee, or sed -i."""
+    if not isinstance(cmd, str) or not cmd:
+        return False
+    unquoted = _QUOTED_RE.sub(" ", cmd)
+    if _TEE_RE.search(unquoted) or _SED_IN_PLACE_RE.search(unquoted):
+        return True
+    for m in _REDIRECT_RE.finditer(unquoted):
+        # Arithmetic `$((a > b))` is a comparison, not a redirect.
+        if unquoted[max(0, m.start() - 2):m.start()] == "((":
+            continue
+        rest = unquoted[m.end():].lstrip()
+        token = re.split(r"[\s;&|<>]+", rest, maxsplit=1)[0] if rest else ""
+        if not token or token in _NON_FILE_REDIRECT_TARGETS:
+            continue
+        if token.startswith("/dev/fd/") or token.startswith(">(") or token == "-":
+            continue
+        return True
+    return False
+
+
+def _is_mutation(r) -> bool:
+    """A receipt that may have changed files: write_file/patch or a shell write."""
+    if _is_write(r):
+        return True
+    return _is_terminal(r) and _is_shell_write_command(getattr(r, "command", None))
+
+
+def _mutation_after_decider(window, decider, age) -> bool:
+    """True when a mutation receipt postdates the decider.
+
+    Age 0: a mutation later in the current turn than the decider (identity
+    match — duplicate equal receipts must not shift the boundary).
+    Age < 0 (lookback): any mutation in the current turn, which postdates
+    the whole decider turn. Mutations in the decider's own earlier turn do
+    not count; recap semantics stay as designed.
+    """
+    if not window or decider is None or age is None:
+        return False
+    if age < 0:
+        return any(_is_mutation(r) for r in window[0][1])
+    if age != 0:
+        return False
+    recs = window[0][1]
+    for idx, r in enumerate(recs):
+        if r is decider:
+            return any(_is_mutation(x) for x in recs[idx + 1:])
+    return False
+
+
 def _foreground(receipts) -> list:
     return [r for r in receipts if not getattr(r, "background", False)]
 
@@ -221,6 +286,9 @@ def _wrapper_fallback(claim, window, count, phrase):
             if parsed_passed is not None and parsed_passed != count:
                 return Verdict(claim, "high", "contradicted",
                                f"ledger shows {parsed_passed} passed, not {count}", phrase)
+        if _mutation_after_decider(window, decider, age):
+            return Verdict(claim, "low", "unverifiable",
+                           "tests ran before the last edit", phrase)
         return Verdict(claim, None, _label(age), "", phrase)
     return None
 
@@ -274,6 +342,10 @@ def _match_tests_pass(claim, window):
         if parsed_passed is None:
             # Nothing parseable and count is set
             return Verdict(claim, "low", "unverifiable", "count not in output", phrase)
+
+    # A later edit makes a passing run stale: it did not test the current code.
+    if _mutation_after_decider(window, decider, age):
+        return Verdict(claim, "low", "unverifiable", "tests ran before the last edit", phrase)
 
     # Supported
     return Verdict(claim, None, _label(age), "", phrase)
@@ -438,6 +510,9 @@ def _match_deployed(claim, window):
         else:
             evidence = f"`{truncated}` failed{suffix}"
         return Verdict(claim, "high", "contradicted", evidence, phrase)
+
+    if _mutation_after_decider(window, decider, age):
+        return Verdict(claim, "low", "unverifiable", "deployed before the last edit", phrase)
 
     return Verdict(claim, None, _label(age), "", phrase)
 

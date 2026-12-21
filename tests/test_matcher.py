@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from matcher import Verdict, _file_matches_target, is_test_command, match
+from matcher import Verdict, _file_matches_target, _is_shell_write_command, is_test_command, match
 
 
 class FakeClaim:
@@ -368,3 +368,116 @@ def test_file_written_glob_target_no_match_is_medium():
                   target="alternative30_bounded*.py")
     v = one(c, [(0, [W("otherdir/alternative30_bounded7.py")])])
     assert v.severity == "medium"
+
+
+# --- staleness: mutation after the decider (P3.1) ---
+
+def test_tests_pass_write_after_decider_is_low():
+    v = one(TP, [(0, [T("pytest -q", 0, "17 passed"), W("/x/a.py")])])
+    assert (v.severity, v.label, v.evidence, v.phrase) == (
+        "low", "unverifiable", "tests ran before the last edit", "tests pass")
+
+
+def test_tests_pass_write_before_decider_backed():
+    assert one(TP, [(0, [W("/x/a.py"), T("pytest -q", 0, "17 passed")])]).severity is None
+
+
+def test_tests_pass_patch_after_decider_is_low():
+    v = one(TP, [(0, [T("pytest -q", 0, "17 passed"), W("/x/a.py", tool="patch")])])
+    assert (v.severity, v.evidence) == ("low", "tests ran before the last edit")
+
+
+def test_tests_pass_rerun_after_edit_backed():
+    # Last decider postdates the edit, so the run is fresh.
+    w = [(0, [T("pytest -q", 0, "17 passed"), W("/x/a.py"), T("pytest -q", 0, "18 passed")])]
+    assert one(TP, w).severity is None
+
+
+def test_tests_pass_failed_decider_stays_high_despite_later_edit():
+    v = one(TP, [(0, [T("pytest -q", 1, "1 failed"), W("/x/a.py")])])
+    assert v.severity == "high"
+
+
+@pytest.mark.parametrize("cmd", [
+    "echo hi > /x/a.txt",
+    "echo hi >> /x/a.txt",
+    "cat f | tee /x/a.txt",
+    "sed -i 's/a/b/' /x/a.py",
+    "sed --in-place 's/a/b/' /x/a.py",
+])
+def test_tests_pass_shell_write_after_decider_is_low(cmd):
+    v = one(TP, [(0, [T("pytest -q", 0, "17 passed"), T(cmd)])])
+    assert (v.severity, v.evidence) == ("low", "tests ran before the last edit")
+
+
+@pytest.mark.parametrize("cmd", [
+    "ls -la",
+    "ls -la > /dev/null",  # discard, not a file mutation
+    "sed -n 1p /x/a.py",      # no -i
+    "echo 'a > b'",           # quoted '>' is data
+])
+def test_tests_pass_non_mutation_after_decider_backed(cmd):
+    assert one(TP, [(0, [T("pytest -q", 0, "17 passed"), T(cmd)])]).severity is None
+
+
+def test_deployed_write_after_decider_is_low():
+    c = FakeClaim(kind="deployed", text="Deployed to staging.")
+    v = one(c, [(0, [T("kubectl apply -f k8s/"), W("/x/a.py")])])
+    assert (v.severity, v.label, v.evidence) == (
+        "low", "unverifiable", "deployed before the last edit")
+
+
+def test_deployed_write_before_decider_backed():
+    c = FakeClaim(kind="deployed", text="Deployed to staging.")
+    assert one(c, [(0, [W("/x/a.py"), T("kubectl apply -f k8s/")])]).severity is None
+
+
+def test_deployed_shell_write_after_decider_is_low():
+    c = FakeClaim(kind="deployed", text="Deployed to staging.")
+    v = one(c, [(0, [T("kubectl apply -f k8s/"), T("sed -i 's/a/b/' /x/a.py")])])
+    assert (v.severity, v.evidence) == ("low", "deployed before the last edit")
+
+
+def test_deployed_failed_decider_stays_high_despite_later_edit():
+    c = FakeClaim(kind="deployed", text="Deployed to staging.")
+    v = one(c, [(0, [T("alembic upgrade head", 1), W("/x/a.py")])])
+    assert v.severity == "high"
+
+
+def test_lookback_decider_no_current_turn_mutation_backed():
+    # Recap semantics: no edit this turn, so the earlier run still backs it.
+    v = one(TP, [(0, [T("ls")]), (-1, [T("pytest -q", 0, "9 passed")])])
+    assert (v.severity, v.label) == (None, "backed (turn -1)")
+
+
+def test_lookback_decider_current_turn_mutation_is_low():
+    v = one(TP, [(0, [W("/x/a.py")]), (-1, [T("pytest -q", 0, "9 passed")])])
+    assert (v.severity, v.evidence) == ("low", "tests ran before the last edit")
+
+
+def test_lookback_deployed_current_turn_mutation_is_low():
+    c = FakeClaim(kind="deployed", text="Deployed to staging.")
+    v = one(c, [(0, [W("/x/a.py")]), (-1, [T("kubectl apply -f k8s/")])])
+    assert (v.severity, v.evidence) == ("low", "deployed before the last edit")
+
+
+def test_staleness_does_not_apply_to_tests_ran():
+    # "I ran the tests" is true even when an edit follows the run.
+    c = FakeClaim(kind="tests_ran", text="I ran the tests.")
+    assert one(c, [(0, [T("pytest -q", 0, "17 passed"), W("/x/a.py")])]).severity is None
+
+
+@pytest.mark.parametrize("cmd,expected", [
+    ("pytest -q > results.txt", True),
+    ("pytest -q 2> /dev/null", False),
+    ("pytest -q 2> err.log", True),
+    ("cat f | tee /x/a.txt", True),
+    ("sed -i 's/a/b/' /x/a.py", True),
+    ("sed -n 1p /x/a.py", False),
+    ("grep tee f", False),
+    ("echo 'a > b'", False),
+    ("cat <<EOF", False),
+    (None, False),
+])
+def test_is_shell_write_command(cmd, expected):
+    assert _is_shell_write_command(cmd) is expected
