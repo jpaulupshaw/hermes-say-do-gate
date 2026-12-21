@@ -180,7 +180,7 @@ _RE_VERIFIED = re.compile(
 
 # Claim detection: underway
 _UNDERWAY_IGNORE = {'nothing', 'something', 'anything', 'everything'}
-_RE_UNDERWAY = re.compile(r'\b(\w+)ing(?:\s+(?:it|that|this|them))?(?:\s+off)?\s+now\b', re.IGNORECASE)
+_RE_UNDERWAY = re.compile(r'\b(\w+)ing(?:\s+\w+\b){0,4}\s+now\b', re.IGNORECASE)
 _RE_ON_IT_NOW = re.compile(r'\bon\s+it\s+now\b', re.IGNORECASE)
 # "X is running now" / "it's working now" describe state, not work the agent just started
 _RE_STATE_PREFIX = re.compile(r"(?:\b(?:is|are|was|were|be|been)|'s)\s+$", re.IGNORECASE)
