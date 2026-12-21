@@ -102,6 +102,130 @@ def test_files_empty_for_other_tools():
     assert r.files == ()
 
 
+# --- skill_manage: no files_modified/resolved_path in live results ---
+# Shapes captured from ~/.hermes/state.db (1847 skill_manage tool rows,
+# 0 with files_modified/resolved_path): single create carries skill_md +
+# path; single patch carries only message/_change; batch calls carry
+# results[] with name/action/file_path (file_path null for create/patch,
+# relative for write_file and support-file patches).
+
+def test_skill_manage_create_uses_skill_md():
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage",
+        args={"name": "bambu-lan-print", "action": "create", "content": "..."},
+        result={"success": True, "message": "Skill 'bambu-lan-print' created.",
+                "path": "bambu-lan-print",
+                "skill_md": "/home/paulu/.hermes/skills/bambu-lan-print/SKILL.md"},
+        session_id="s", turn_id="t")
+    assert r.files == ("/home/paulu/.hermes/skills/bambu-lan-print/SKILL.md",)
+
+
+def test_skill_manage_single_patch_falls_back_to_args():
+    # Live single-call patch result carries no path/name at all.
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage",
+        args={"name": "mnemosyne-memory", "action": "patch",
+              "old_string": "old", "new_string": "new"},
+        result={"success": True,
+                "message": "Patched SKILL.md in skill 'mnemosyne-memory' (1 replacement).",
+                "_change": {"old": "old", "new": "new"}},
+        session_id="s", turn_id="t")
+    assert r.files == ("mnemosyne-memory/SKILL.md",)
+
+
+def test_skill_manage_batch_results_map_file_path():
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage",
+        args={"operations": [
+            {"name": "aibox-infra-diagnostics", "action": "patch",
+             "old_string": "x", "new_string": "y"},
+            {"name": "kernel-abi-probing", "action": "write_file",
+             "file_path": "references/amdgpu-protection-source-research.md",
+             "file_content": "..."},
+            {"name": "code-review-gate-finetune-dataset", "action": "create",
+             "content": "..."},
+        ]},
+        result={"success": True, "operations_applied": 3, "results": [
+            {"name": "aibox-infra-diagnostics", "action": "patch",
+             "file_path": None, "success": True},
+            {"name": "kernel-abi-probing", "action": "write_file",
+             "file_path": "references/amdgpu-protection-source-research.md",
+             "success": True},
+            {"name": "code-review-gate-finetune-dataset", "action": "create",
+             "file_path": None, "success": True},
+        ]},
+        session_id="s", turn_id="t")
+    assert r.files == (
+        "aibox-infra-diagnostics/SKILL.md",
+        "kernel-abi-probing/references/amdgpu-protection-source-research.md",
+        "code-review-gate-finetune-dataset/SKILL.md",
+    )
+
+
+def test_skill_manage_patch_support_file_uses_file_path():
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage", args={"operations": []},
+        result={"success": True, "operations_applied": 1, "results": [
+            {"name": "aibox-infra-diagnostics", "action": "patch",
+             "file_path": "references/amd-mi210-diagnostics.md", "success": True},
+        ]},
+        session_id="s", turn_id="t")
+    assert r.files == ("aibox-infra-diagnostics/references/amd-mi210-diagnostics.md",)
+
+
+def test_skill_manage_args_operations_fallback_when_result_has_no_file_evidence():
+    # Non-JSON result string, as seen in live rows: '[skill_manage] name=... (N chars)'.
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage",
+        args={"operations": [{"name": "veriforce-data-scientist",
+                              "action": "write_file",
+                              "file_path": "references/notes.md",
+                              "file_content": "..."}]},
+        result="[skill_manage] name=veriforce-data-scientist (1,237 chars)",
+        session_id="s", turn_id="t")
+    assert r.files == ("veriforce-data-scientist/references/notes.md",)
+
+
+def test_skill_manage_failed_still_derives_files_and_status_error():
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage",
+        args={"name": "new-skill", "action": "create", "content": "..."},
+        result={"success": False, "error": "Description is 133 chars; ..."},
+        session_id="s", turn_id="t")
+    assert r.status == "error"
+    assert r.files == ("new-skill/SKILL.md",)
+
+
+def test_skill_manage_generic_files_modified_takes_precedence():
+    lg = Ledger()
+    r = lg.record(
+        tool_name="skill_manage", args={"name": "x", "action": "create"},
+        result={"success": True, "files_modified": ["/abs/x/SKILL.md"],
+                "skill_md": "/other/SKILL.md"},
+        session_id="s", turn_id="t")
+    assert r.files == ("/abs/x/SKILL.md",)
+
+
+def test_skill_manage_unknown_action_and_null_write_file_file_path_yield_no_files():
+    lg = Ledger()
+    r1 = lg.record(tool_name="skill_manage",
+                   args={"name": "x", "action": "delete"},
+                   result={"success": True}, session_id="s", turn_id="t")
+    assert r1.files == ()
+    r2 = lg.record(tool_name="skill_manage", args={"operations": []},
+                   result={"success": True, "operations_applied": 1, "results": [
+                       {"name": "x", "action": "write_file",
+                        "file_path": None, "success": True}]},
+                   session_id="s", turn_id="t")
+    assert r2.files == ()
+
+
 def test_status_derived_from_error_dict_key():
     lg = Ledger()
     r = lg.record(tool_name="write_file", args={"path": "a.py"}, result={"error": "denied"},

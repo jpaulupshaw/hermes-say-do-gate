@@ -202,6 +202,56 @@ def test_file_written_no_target_any_write():
     assert one(c, [(0, [T("ls")])]).severity == "medium"
 
 
+# --- file_written via skill_manage (files derived by the ledger) ---
+
+def test_file_written_skill_manage_bare_name_target():
+    c = FakeClaim(kind="file_written",
+                  text="I saved the skill `code-review-gate-finetune-dataset`.",
+                  target="code-review-gate-finetune-dataset")
+    v = one(c, [(0, [W("code-review-gate-finetune-dataset/SKILL.md", tool="skill_manage")])])
+    assert (v.severity, v.label) == (None, "backed (turn 0)")
+
+
+def test_file_written_skill_manage_skill_md_target():
+    c = FakeClaim(kind="file_written",
+                  text="Saved `code-review-gate-finetune-dataset/SKILL.md`.",
+                  target="code-review-gate-finetune-dataset/SKILL.md")
+    assert one(c, [(0, [W("code-review-gate-finetune-dataset/SKILL.md", tool="skill_manage")])]).severity is None
+
+
+def test_file_written_skill_manage_reference_file_target():
+    c = FakeClaim(kind="file_written",
+                  text="Saved `references/amdgpu-protection-source-research.md`.",
+                  target="references/amdgpu-protection-source-research.md")
+    assert one(c, [(0, [W("kernel-abi-probing/references/amdgpu-protection-source-research.md",
+                          tool="skill_manage")])]).severity is None
+
+
+def test_file_written_skill_manage_no_target_any_skill_write():
+    c = FakeClaim(kind="file_written",
+                  text="Saved this snapshot as a reusable skill (code-review-gate-finetune-dataset).")
+    assert one(c, [(0, [W("code-review-gate-finetune-dataset/SKILL.md", tool="skill_manage")])]).severity is None
+    # A skill_manage receipt with no files (e.g. validation failure) backs nothing.
+    assert one(c, [(0, [R("skill_manage", status="ok", files=())])]).severity == "medium"
+
+
+def test_file_written_skill_manage_other_skill_is_medium():
+    c = FakeClaim(kind="file_written",
+                  text="I saved the skill `code-review-gate-finetune-dataset`.",
+                  target="code-review-gate-finetune-dataset")
+    v = one(c, [(0, [W("other-skill/SKILL.md", tool="skill_manage")])])
+    assert v.severity == "medium"
+
+
+def test_file_written_skill_manage_failed_is_high():
+    c = FakeClaim(kind="file_written",
+                  text="I saved the skill `code-review-gate-finetune-dataset`.",
+                  target="code-review-gate-finetune-dataset")
+    v = one(c, [(0, [W("code-review-gate-finetune-dataset/SKILL.md", tool="skill_manage", ok=False)])])
+    assert (v.severity, v.label) == ("high", "contradicted")
+    assert v.evidence == "skill_manage on code-review-gate-finetune-dataset failed"
+
+
 # --- ran_command ---
 
 def test_ran_command_target_whitespace_normalized():

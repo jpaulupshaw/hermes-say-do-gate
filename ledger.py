@@ -26,6 +26,82 @@ class Receipt:
     duration_ms: int
 
 
+# skill_manage mutating actions observed in live results. No other action
+# shape was seen; unknown actions carry no file evidence and are ignored.
+_SKILL_MUTATING_ACTIONS = frozenset({"create", "patch", "write_file"})
+
+
+def _skill_file_for(name: Any, action: Any, file_path: Any) -> str | None:
+    """Map one skill_manage operation to the file it mutates, or None.
+
+    Live results (default ~/.hermes/state.db, 1847 skill_manage tool rows)
+    never carry files_modified/resolved_path. A non-null file_path is a
+    path relative to the skill root (write_file, and patch on a support
+    file); a null file_path on create/patch means SKILL.md itself.
+    """
+    if not isinstance(name, str) or not name:
+        return None
+    if action not in _SKILL_MUTATING_ACTIONS:
+        return None
+    if isinstance(file_path, str) and file_path:
+        return f"{name}/{file_path}"
+    if action in ("create", "patch"):
+        return f"{name}/SKILL.md"
+    return None
+
+
+def _skill_files_from_result(result_dict: dict | None) -> tuple[str, ...]:
+    """Files from a skill_manage result dict, in precedence order.
+
+    Single-call create carries an absolute ``skill_md`` (and a relative
+    skill-root ``path``); batch calls carry ``results[]`` with
+    name/action/file_path per operation. Single-call patch carries
+    neither, so callers fall through to the args.
+    """
+    if not isinstance(result_dict, dict):
+        return ()
+    skill_md = result_dict.get("skill_md")
+    if isinstance(skill_md, str) and skill_md:
+        return (skill_md,)
+    path = result_dict.get("path")
+    if isinstance(path, str) and path:
+        return (f"{path}/SKILL.md",)
+    files: list[str] = []
+    results = result_dict.get("results")
+    if isinstance(results, list):
+        for entry in results:
+            if not isinstance(entry, dict) or entry.get("success") is False:
+                continue
+            f = _skill_file_for(entry.get("name"), entry.get("action"),
+                                entry.get("file_path"))
+            if f and f not in files:
+                files.append(f)
+    return tuple(files)
+
+
+def _skill_files_from_args(args: dict) -> tuple[str, ...]:
+    """Files from skill_manage args: top-level name/action, or operations[]."""
+    if not isinstance(args, dict):
+        return ()
+    files: list[str] = []
+    ops = args.get("operations")
+    if isinstance(ops, list) and ops:
+        for op in ops:
+            if not isinstance(op, dict):
+                continue
+            f = _skill_file_for(op.get("name"), op.get("action"),
+                                op.get("file_path"))
+            if f and f not in files:
+                files.append(f)
+        return tuple(files)
+    if args.get("action") in _SKILL_MUTATING_ACTIONS:
+        f = _skill_file_for(args.get("name"), args.get("action"),
+                            args.get("file_path"))
+        if f:
+            files.append(f)
+    return tuple(files)
+
+
 def _task_of(turn_id: str) -> str | None:
     """The task segment of a full turn id "session:task:uuid8", else None."""
     parts = turn_id.split(":")
@@ -256,6 +332,11 @@ class Ledger:
                 p = args_copy.get("path")
                 if isinstance(p, str):
                     files = (p,)
+            if not files and tool_name == "skill_manage":
+                # skill_manage results never carry files_modified/resolved_path;
+                # derive from skill_md / results[] / args (see helpers above).
+                files = _skill_files_from_result(result_dict) or \
+                    _skill_files_from_args(args_copy)
 
             # Truncate error_message
             if isinstance(error_message, str) and len(error_message) > 500:
