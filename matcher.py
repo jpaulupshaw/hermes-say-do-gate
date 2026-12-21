@@ -164,6 +164,67 @@ def _failed_evidence(cmd, exit_code, age=0) -> str:
 
 # --- Per-kind matchers ---
 
+# Commands that merely print/replay text are not test runners, even when their
+# output looks like a test summary. Deny-list only; runner names are not
+# allow-listed, so wrappers (./pytest.sh, make check, ...) are judged by output.
+_DENY_LISTED_WRAPPER_HEADS = frozenset({"echo", "printf", "cat", "head", "tail"})
+
+
+def _wrapper_is_denied(cmd) -> bool:
+    """True when the command's head (first token) is a known non-test echoer."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    return os.path.basename(cmd.split()[0]).lower() in _DENY_LISTED_WRAPPER_HEADS
+
+
+def _wrapper_fallback(claim, window, count, phrase):
+    """Back tests_pass from a wrapper run whose output is parseable.
+
+    Only used when no is_test_command receipt decides (kind 'none'/'bg').
+    Accepts the last foreground terminal receipt in the nearest turn that
+    exited 0, is not a deny-listed echoer, and whose output_tail shows a
+    counted pass or a counted failure/error. Returns None when no receipt
+    qualifies, leaving the caller to fall through to medium/low.
+    """
+    for age, recs in window:
+        candidates = []
+        for r in _foreground(recs):
+            if not _is_terminal(r):
+                continue
+            if _wrapper_is_denied(getattr(r, "command", None)):
+                continue
+            if getattr(r, "status", None) == "error":
+                continue
+            exit_code = getattr(r, "exit_code", None)
+            if exit_code is not None and exit_code != 0:
+                continue
+            output = getattr(r, "output_tail", "") or ""
+            passed_matches = list(re.finditer(r"(\d+)\s+passed", output))
+            failed_matches = list(re.finditer(r"(\d+)\s+failed", output))
+            errors_matches = list(re.finditer(r"(\d+)\s+errors?", output, re.IGNORECASE))
+            parsed_failed = int(failed_matches[-1].group(1)) if failed_matches else 0
+            parsed_errors = int(errors_matches[-1].group(1)) if errors_matches else 0
+            if not passed_matches and not parsed_failed and not parsed_errors:
+                continue
+            candidates.append((r, output, passed_matches, parsed_failed, parsed_errors))
+        if not candidates:
+            continue
+        decider, _output, passed_matches, parsed_failed, parsed_errors = candidates[-1]
+        cmd = getattr(decider, "command", None) or "test"
+        if parsed_failed > 0 or parsed_errors > 0:
+            n = parsed_failed if parsed_failed > 0 else parsed_errors
+            return Verdict(claim, "high", "contradicted",
+                           f"`{_truncate(cmd)}` reported {n} failed", phrase)
+        # No failures and a parseable pass count (guaranteed by candidate filter).
+        if count is not None:
+            parsed_passed = int(passed_matches[-1].group(1)) if passed_matches else None
+            if parsed_passed is not None and parsed_passed != count:
+                return Verdict(claim, "high", "contradicted",
+                               f"ledger shows {parsed_passed} passed, not {count}", phrase)
+        return Verdict(claim, None, _label(age), "", phrase)
+    return None
+
+
 def _match_tests_pass(claim, window):
     count = getattr(claim, "count", None)
     phrase = f"{count} tests pass" if count else "tests pass"
@@ -173,11 +234,13 @@ def _match_tests_pass(claim, window):
 
     kind, decider, age = _find_decider(window, matcher)
 
-    if kind == "none":
+    if kind in ("none", "bg"):
+        fallback = _wrapper_fallback(claim, window, count, phrase)
+        if fallback is not None:
+            return fallback
+        if kind == "bg":
+            return Verdict(claim, "low", "unverifiable", "started in background, result not seen", phrase)
         return Verdict(claim, "medium", "unbacked", "0 test commands run", phrase)
-
-    if kind == "bg":
-        return Verdict(claim, "low", "unverifiable", "started in background, result not seen", phrase)
 
     cmd = getattr(decider, "command", None) or "test"
 
