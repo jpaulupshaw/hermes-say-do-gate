@@ -125,15 +125,18 @@ _RE_TESTS_RAN = re.compile(
 # Claim detection: ran_command (not about tests/migration)
 # "I", "I've", "I have" (curly apostrophes are normalized before matching)
 _I_SUBJ = r"\bI(?:'ve|\s+have)?\s+"
+# P2.1: up to two adverbs may sit between the subject and the verb ("I just wrote …",
+# "I have now already run …"). Zero adverbs is the default, so existing matches are unaffected.
+_ADVERB_GAP = r"(?:(?:just|now|already|also|then|finally)(?:\s+(?:just|now|already|also|then|finally))?\s+)?"
 _RE_RAN_COMMAND = re.compile(
-    _I_SUBJ + r'(ran|re-ran|reran|run|re-run|rerun|executed)\s+'
+    _I_SUBJ + _ADVERB_GAP + r'(ran|re-ran|reran|run|re-run|reran|executed)\s+'
     r'|^\s*(?:ran|re-ran|reran|executed)\s+',   # subjectless past tense at sentence start: "Re-ran the linter."
     re.IGNORECASE
 )
 
 # Claim detection: file_written
 _RE_FILE_WRITTEN_I = re.compile(
-    _I_SUBJ + r'(wrote|written|created|saved|updated)\s+',
+    _I_SUBJ + _ADVERB_GAP + r'(wrote|written|created|saved|updated)\s+',
     re.IGNORECASE
 )
 _RE_FILE_WRITTEN_INITIAL = re.compile(
@@ -155,7 +158,7 @@ _RE_DEPLOYED = re.compile(
 
 # Claim detection: verified
 _RE_VERIFIED = re.compile(
-    _I_SUBJ + r"(verified|confirmed)\b|\bconfirmed\s+working\b|\bverified\s+that\b",
+    _I_SUBJ + _ADVERB_GAP + r"(verified|confirmed)\b|\bconfirmed\s+working\b|\bverified\s+that\b",
     re.IGNORECASE
 )
 
