@@ -521,11 +521,18 @@ def _match_verified(claim, window):
     phrase = "verified"
 
     def matcher(r):
-        return True  # Any receipt of any tool
+        # A check, not a bare read/search: any terminal command
+        # (test commands included) or a write. Reads/searches alone
+        # do not verify anything.
+        return _is_terminal(r) or _is_write(r)
 
     kind, decider, age = _find_decider(window, matcher)
 
     if kind == "none":
+        # Receipts exist but none is a check -> only reads this turn.
+        # No receipts at all stays medium (unchanged).
+        if any(receipts for _age, receipts in window):
+            return Verdict(claim, "low", "unverifiable", "only reads this turn", phrase)
         return Verdict(claim, "medium", "unbacked", "0 tool calls", phrase)
 
     if kind == "bg":
