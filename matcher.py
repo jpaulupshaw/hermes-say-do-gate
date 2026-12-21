@@ -375,6 +375,10 @@ def _match_ran_command(claim, window):
     if target:
         phrase = f"ran `{target}`"
         target_norm = " ".join(target.split())
+        # Word-boundary match: the target must appear as a whole token in the
+        # command, so `ls` is not backed by `false`, but `pytest` still matches
+        # `pytest -q` (target may be a prefix of a longer command token sequence).
+        target_re = re.compile(rf"(?<!\w){re.escape(target_norm)}(?!\w)")
 
         def matcher(r):
             if not _is_terminal(r):
@@ -383,7 +387,7 @@ def _match_ran_command(claim, window):
             if not isinstance(cmd, str):
                 return False
             cmd_norm = " ".join(cmd.split())
-            return target_norm in cmd_norm
+            return target_re.search(cmd_norm) is not None
     else:
         phrase = "ran a command"
 
