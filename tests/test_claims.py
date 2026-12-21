@@ -349,6 +349,20 @@ class TestHypotheticalEdgeCases:
         assert claims == []
 
 
+class TestToStartPurposeInfinitive:
+    def test_to_summarize_extracts_tests_pass(self):
+        claims = extract_claims("To summarize, all tests pass.")
+        assert [c.kind for c in claims] == ["tests_pass"]
+
+    def test_to_be_clear_extracts_tests_pass(self):
+        claims = extract_claims("To be clear, all tests pass.")
+        assert [c.kind for c in claims] == ["tests_pass"]
+
+    def test_to_run_purpose_infinitive_still_excluded(self):
+        claims = extract_claims("To run the tests again, all tests pass.")
+        assert claims == []
+
+
 class TestPastSessionEdgeCases:
     def test_earlier_this_week(self):
         claims = extract_claims("Earlier this week I ran the tests.")

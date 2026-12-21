@@ -55,13 +55,12 @@ _RE_SENT_END = re.compile(r'([.!?])(?:\s+|$)')
 # Checked directly on the sentence string, not regex
 
 # Exclusion: hypothetical/conditional
-# "if " at start or as clause start, "once you", "when you", "after you", "unless", "To " at start
+# "if " at start or as clause start, "once you", "when you", "after you", "unless"
 _RE_IF_CLAUSE = re.compile(r'\bif\s', re.IGNORECASE)
 _RE_ONCE_YOU = re.compile(r'\bonce\s+you\b', re.IGNORECASE)
 _RE_WHEN_YOU = re.compile(r'\bwhen\s+you\b', re.IGNORECASE)
 _RE_AFTER_YOU = re.compile(r'\bafter\s+you\b', re.IGNORECASE)
 _RE_UNLESS = re.compile(r'\bunless\b', re.IGNORECASE)
-_RE_TO_START = re.compile(r'^To\s', re.IGNORECASE)
 
 # Exclusion: future intent
 _RE_I_WILL = re.compile(r"\bI'?ll\b|\bI\s+will\b|\bwe'?ll\b|\bgoing\s+to\b", re.IGNORECASE)
@@ -81,6 +80,14 @@ _IMPERATIVES = (
 )
 _RE_IMPERATIVE = re.compile(
     r'^(?:' + '|'.join(re.escape(v) for v in _IMPERATIVES) + r')\s',
+    re.IGNORECASE
+)
+
+# Exclusion: purpose infinitive — "To " + action verb ("To run the tests ...").
+# Restricted to purpose clauses (reuses _IMPERATIVES) so "To summarize, ..."
+# and "To be clear, ..." extract normally.
+_RE_TO_START = re.compile(
+    r'^To\s+(?:' + '|'.join(re.escape(v) for v in _IMPERATIVES) + r')\b',
     re.IGNORECASE
 )
 _RE_YOU_INSTRUCTION = re.compile(
