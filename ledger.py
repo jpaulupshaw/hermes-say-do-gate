@@ -196,6 +196,11 @@ class Ledger:
             if status not in ("ok", "error"):
                 if result_dict and result_dict.get("error"):
                     status = "error"
+                elif status is None and error_type is not None:
+                    # Replay/unit fidelity: live upstream derives status before
+                    # the hook fires, so a non-None error_type means the call
+                    # errored even when the result carries no JSON error key.
+                    status = "error"
                 else:
                     status = "ok"
             # Exit code override
