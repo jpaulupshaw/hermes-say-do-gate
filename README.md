@@ -69,9 +69,19 @@ Every hook fails open. If the gate errors, the reply goes through unchanged and 
 
 ## Results
 
-393 tests pass. Six frozen oracles (written before the implementation) guard the claim taxonomy, ledger semantics, matcher verdicts, gate wiring, and end-to-end behavior through real upstream Hermes plugin discovery and the real reply finalizer.
+426 tests pass. Six frozen oracles (written before the implementation) guard the claim taxonomy, ledger semantics, matcher verdicts, gate wiring, and end-to-end behavior through real upstream Hermes plugin discovery and the real reply finalizer.
 
-Replay (run8 baseline): 414 final replies — backed 242, medium 143, low 105, high 10. 9 contradicted-claim flags (high-severity only); a manual audit of all 9 high-severity flags found 0 false positives. The corpus contained no claim the gate should have flagged but missed, so recall is reported as untested rather than claimed.
+Per-phase replay trend (private corpus, run8 baseline → final run; severity counts are per-verdict, replay harness output):
+
+| Run | Phase | Backed | Medium | Low | High |
+|-----|-------|--------|--------|-----|------|
+| run8 | baseline | 242 | 143 | 105 | 10 |
+| run9 | P1 | 239 | 133 | 111 | 11 |
+| run10 | P2 | 293 | 141 | 115 | 11 |
+| run11 | P3 | 272 | 142 | 135 | 11 |
+| run12 | P4 (final) | 278 | 130 | 141 | 11 |
+
+FP-audit: the 9 high-severity contradicted-claim flags in the run8 baseline were fully hand-audited — 0 false positives. Mediums were not hand-audited in this run; the per-phase medium counts above are present counts, not audited samples, and no false-positive claim is made for medium or low severity. The corpus contained no claim the gate should have flagged but missed, so recall is reported as untested rather than claimed.
 
 Measured on a private corpus of local Hermes sessions. No session text is published. Test fixtures in this repo are invented.
 
