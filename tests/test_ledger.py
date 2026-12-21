@@ -137,6 +137,21 @@ def test_status_explicit_invalid_ignored():
     assert r.status == "error"  # derived from result
 
 
+def test_error_type_none_keeps_status_ok():
+    lg = Ledger()
+    r = lg.record(tool_name="terminal", args={"command": "ls"}, result="plain text",
+                  session_id="s", turn_id="t", status=None)
+    assert r.status == "ok"
+
+
+def test_error_type_implies_error_status():
+    lg = Ledger()
+    r = lg.record(tool_name="terminal", args={"command": "ls"}, result="plain text",
+                  session_id="s", turn_id="t", status=None,
+                  error_type="FileNotFoundError")
+    assert r.status == "error"
+
+
 def test_fork_turn_kept_at_most_8():
     lg = Ledger()
     lg.begin_turn(session_id="s", turn_id="t1")
