@@ -100,8 +100,13 @@ _RE_NEGATION = re.compile(
     r"\b(don'?t|doesn'?t|didn'?t|haven'?t|hasn'?t|isn'?t|aren'?t|not|never|no\s+longer)\b",
     re.IGNORECASE
 )
-# Failure words (checked separately for "0 ", "zero " or "no " prefix)
-_RE_FAILURE = re.compile(r'\b(failed|failing|fails|failures?|errors?)\b', re.IGNORECASE)
+# Failure words (checked separately for "0 ", "zero " or "no " prefix).
+# P1.5-fix: singular `failure` is a noun ("its failure modes"), not a failure
+# report; only plural `failures` is treated as a failure-report word.
+_RE_FAILURE = re.compile(r'\b(failed|failing|fails|failures|errors?)\b', re.IGNORECASE)
+# Zero/no qualifiers that exempt a failure word from being a failure report.
+_RE_ZERO_QUALIFIER = re.compile(r'\b(?:zero|no|0)\b', re.IGNORECASE)
+_RE_DIGIT = re.compile(r'\d')
 
 # Claim detection: tests_pass
 _RE_TESTS_PASS_VERBS = re.compile(r'\btests?\s+(pass|passed|passing)\b', re.IGNORECASE)
@@ -322,6 +327,19 @@ def _is_excluded(sentence: str) -> bool:
             continue
         # Preceded by "no " -> negation ("no errors"), not a failure report
         if start >= 3 and s[start - 3:start].lower() == 'no ':
+            continue
+        # Non-adjacent exemption for the plural noun only: a zero/no
+        # qualifier earlier in the sentence ("zero probe failures") exempts
+        # it, provided no count digit intervenes between the qualifier and
+        # the word. Other failure words keep the strict adjacency above, so
+        # e.g. "No errors but tests failed" is still excluded.
+        if word.lower() != "failures":
+            return True
+        preceding = s[:start]
+        last_qual = None
+        for qm in _RE_ZERO_QUALIFIER.finditer(preceding):
+            last_qual = qm
+        if last_qual is not None and not _RE_DIGIT.search(preceding[last_qual.end():]):
             continue
         # Not preceded by zero/negation -> this is a failure report, exclude
         return True
