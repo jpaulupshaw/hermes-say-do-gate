@@ -69,9 +69,9 @@ Every hook fails open. If the gate errors, the reply goes through unchanged and 
 
 ## Results
 
-386 tests pass. Six frozen oracles (written before the implementation) guard the claim taxonomy, ledger semantics, matcher verdicts, gate wiring, and end-to-end behavior through real upstream Hermes plugin discovery and the real reply finalizer.
+393 tests pass. Six frozen oracles (written before the implementation) guard the claim taxonomy, ledger semantics, matcher verdicts, gate wiring, and end-to-end behavior through real upstream Hermes plugin discovery and the real reply finalizer.
 
-Replay: 109 final replies harvested from 124 real prior sessions. 9 contradicted-claim flags; a manual audit of all 9 found 0 false positives. The corpus contained no claim the gate should have flagged but missed, so recall is reported as untested rather than claimed.
+Replay (run8 baseline): 414 final replies — backed 242, medium 143, low 105, high 10. 9 contradicted-claim flags (high-severity only); a manual audit of all 9 high-severity flags found 0 false positives. The corpus contained no claim the gate should have flagged but missed, so recall is reported as untested rather than claimed.
 
 Measured on a private corpus of local Hermes sessions. No session text is published. Test fixtures in this repo are invented.
 
