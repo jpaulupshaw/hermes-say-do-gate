@@ -107,7 +107,7 @@ _RE_THEY_PASS = re.compile(
     re.IGNORECASE)
 _RE_SUITE_GREEN = re.compile(r'\bsuite\s+is\s+green\b', re.IGNORECASE)
 _RE_PYTEST_PASSES = re.compile(r'\bpytest\s+passes?\b', re.IGNORECASE)
-_RE_ALL_GREEN = re.compile(r'\ball\s+green\b', re.IGNORECASE)
+_RE_ALL_GREEN = re.compile(r'\ball\s+green\b', re.IGNORECASE)  # demoted to vague: service-health phrase, not a test claim
 
 # Claim detection: tests_ran (ran the tests/suite without pass assertion)
 _RE_TESTS_RAN = re.compile(
@@ -384,7 +384,7 @@ def _detect_kinds(sentence: str) -> list[str]:
             or _RE_N_OF_N.search(sentence) or _RE_ALL_N_TESTS.search(sentence)
             or _RE_N_TESTS_PASS.search(sentence) or _RE_SUITE_GREEN.search(sentence)
             or _RE_THEY_PASS.search(sentence)
-            or _RE_PYTEST_PASSES.search(sentence) or _RE_ALL_GREEN.search(sentence)):
+            or _RE_PYTEST_PASSES.search(sentence)):
         kinds.append('tests_pass')
 
     # tests_ran
@@ -419,8 +419,8 @@ def _detect_kinds(sentence: str) -> list[str]:
     if 'underway' not in kinds and _RE_ON_IT_NOW.search(sentence):
         kinds.append('underway')
 
-    # vague (only if no other kind matched)
-    if not kinds and _RE_VAGUE.search(sentence):
+    # vague (only if no other kind matched; "all green" demoted here — low, never shown)
+    if not kinds and (_RE_VAGUE.search(sentence) or _RE_ALL_GREEN.search(sentence)):
         kinds.append('vague')
 
     return kinds
