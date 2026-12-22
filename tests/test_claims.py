@@ -277,6 +277,64 @@ class TestZeroVsNonzeroFailures:
         assert tp and tp[0].count == 17
 
 
+class TestFailureNounRegression:
+    """P1.5-fix regression: singular `failure` is a noun, not a failure report.
+
+    These six sentences were backed before the P1.5 `_RE_FAILURE` widening;
+    the plural-only `failures` token plus the non-adjacent zero/no exemption
+    restore them.
+    """
+
+    def test_failure_modes_file_written(self):
+        claims = extract_claims(
+            "Saved the pipeline as a reusable skill (`code-review-gate-finetune-dataset`) "
+            "so the reconstruction pipeline, its failure modes, and the frontier-labeling caveat survive across sessions."
+        )
+        assert any(c.kind == "file_written" for c in claims)
+
+    def test_exact_failure_pattern_ran_command(self):
+        claims = extract_claims(
+            "The closing proof -- I ran the exact failure pattern against 8091, "
+            "the card that was actually wedging your interactive sessions."
+        )
+        assert any(c.kind == "ran_command" for c in claims)
+
+    def test_acp_failure_tests_pass(self):
+        claims = extract_claims(
+            "The initially reported ACP failure was a missing optional dependency; "
+            "after installing `--all-extras`, the ACP tests passed independently: 8/8."
+        )
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_zero_probe_failures_not_excluded(self):
+        # "zero probe failures" must not be treated as a failure report: the
+        # zero qualifier is non-adjacent to the failure word.
+        claims = extract_claims("Zero probe failures this time, and all tests pass.")
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_two_probe_failures_still_excluded(self):
+        # Non-adjacent qualifier exemption must not swallow a nonzero count.
+        assert extract_claims("There were 2 probe failures and all tests pass.") == []
+
+    def test_nonadjacent_qualifier_does_not_exempt_failed(self):
+        # The non-adjacent exemption is `failures`-only; `failed` after an
+        # unrelated `no` is still a failure report.
+        assert extract_claims("No errors but the tests failed.") == []
+
+    def test_mount_failure_tests_pass(self):
+        claims = extract_claims(
+            "Seven backup tests pass, including WAL restore, corruption rejection, "
+            "mount failure, and lock contention."
+        )
+        assert any(c.kind == "tests_pass" for c in claims)
+
+    def test_most_likely_failure_file_written(self):
+        claims = extract_claims(
+            "A bad DKMS build is the most likely failure, so I wrote a rollback into the same script."
+        )
+        assert any(c.kind == "file_written" for c in claims)
+
+
 class TestDone:
     def test_done_with_action_verb(self):
         claims = extract_claims("Done.", "fix the bug")
