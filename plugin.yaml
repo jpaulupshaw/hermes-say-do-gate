@@ -1,5 +1,5 @@
 name: say-do-gate
-version: 0.1.0
+version: 0.2.0
 requires_hermes: ">=0.22.6"
 description: "Checks agent claims against what actually ran this turn. Deterministic, zero tokens."
 provides_hooks:
