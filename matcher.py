@@ -225,13 +225,71 @@ def _has_bg_matching(receipts, matcher) -> bool:
     return any(getattr(r, "background", False) and matcher(r) for r in receipts)
 
 
-def _find_decider(window, matcher):
+# --- Window index ---
+
+class _WindowIndex:
+    """Precomputed index of the ledger window for one match() call.
+
+    Builds the window structure once — per-age foreground/background receipt
+    lists, per-category (test/deploy/write/delegation) receipt lists, and
+    last-mutation sequence numbers — then answers all claims from the index
+    instead of rescanning the window per claim.
     """
-    Resolution order:
+
+    __slots__ = ("window", "turns", "last_mutation_seq", "_cats")
+
+    def __init__(self, window):
+        self.window = window
+        # turns: list of (age, fg_receipts, bg_receipts), order preserved
+        self.turns = []
+        for age, recs in window:
+            fg = [r for r in recs if not getattr(r, "background", False)]
+            bg = [r for r in recs if getattr(r, "background", False)]
+            self.turns.append((age, fg, bg))
+
+        # Last-mutation sequence number per age (max seq across all receipts)
+        self.last_mutation_seq = {}
+        for age, fg, bg in self.turns:
+            seq = -1
+            for r in fg:
+                s = getattr(r, "seq", None)
+                if s is not None and s > seq:
+                    seq = s
+            for r in bg:
+                s = getattr(r, "seq", None)
+                if s is not None and s > seq:
+                    seq = s
+            self.last_mutation_seq[age] = seq
+
+        # Category lists per age (built lazily)
+        self._cats = {}
+
+    def categories(self, age):
+        """Return (test, deploy, write, delegation) receipt lists for an age."""
+        if age not in self._cats:
+            fg = self._fg(age)
+            self._cats[age] = (
+                [r for r in fg if _is_terminal(r) and is_test_command(getattr(r, "command", None))],
+                [r for r in fg if _is_terminal(r) and _is_deploy_command(getattr(r, "command", None))],
+                [r for r in fg if _is_write(r) and getattr(r, "files", ())],
+                [],  # delegation receipts (not yet implemented)
+            )
+        return self._cats[age]
+
+    def _fg(self, age):
+        for a, fg, bg in self.turns:
+            if a == age:
+                return fg
+        return []
+
+
+def _find_decider(index, matcher):
+    """
+    Resolution order (identical to the pre-index code):
     1. Current turn (age 0): last matching foreground receipt.
     2. Lookback -1, -2, -3: first turn with matching fg receipt, its last.
-    3. Else: matching bg receipt anywhere -> return ('bg', None).
-    4. Else: return ('none', None).
+    3. Else: matching bg receipt anywhere -> ('bg', None, None).
+    4. Else: ('none', None, None).
 
     Returns (kind, receipt_or_None, age).
       kind='current'  -> (receipt, 0)
@@ -240,22 +298,22 @@ def _find_decider(window, matcher):
       kind='none'     -> (None, None)
     """
     # Current turn
-    if window:
-        age0 = window[0][1]
-        matching_fg = [r for r in _foreground(age0) if matcher(r)]
+    if index.turns:
+        age0, fg0, bg0 = index.turns[0]
+        matching_fg = [r for r in fg0 if matcher(r)]
         if matching_fg:
             return ("current", matching_fg[-1], 0)
 
     # Lookback
-    for i in range(1, len(window)):
-        age, recs = window[i]
-        matching_fg = [r for r in _foreground(recs) if matcher(r)]
+    for i in range(1, len(index.turns)):
+        age, fg, bg = index.turns[i]
+        matching_fg = [r for r in fg if matcher(r)]
         if matching_fg:
             return ("lookback", matching_fg[-1], age)
 
     # Background anywhere
-    for age, recs in window:
-        if _has_bg_matching(recs, matcher):
+    for age, fg, bg in index.turns:
+        if any(matcher(r) for r in bg):
             return ("bg", None, None)
 
     return ("none", None, None)
@@ -291,7 +349,7 @@ def _wrapper_is_denied(cmd) -> bool:
     return os.path.basename(cmd.split()[0]).lower() in _DENY_LISTED_WRAPPER_HEADS
 
 
-def _wrapper_fallback(claim, window, count, phrase):
+def _wrapper_fallback(claim, index, count, phrase):
     """Back tests_pass from a wrapper run whose output is parseable.
 
     Only used when no is_test_command receipt decides (kind 'none'/'bg').
@@ -300,9 +358,9 @@ def _wrapper_fallback(claim, window, count, phrase):
     counted pass or a counted failure/error. Returns None when no receipt
     qualifies, leaving the caller to fall through to medium/low.
     """
-    for age, recs in window:
+    for age, fg, bg in index.turns:
         candidates = []
-        for r in _foreground(recs):
+        for r in fg:
             if not _is_terminal(r):
                 continue
             if _wrapper_is_denied(getattr(r, "command", None)):
@@ -342,17 +400,17 @@ def _wrapper_fallback(claim, window, count, phrase):
     return None
 
 
-def _match_tests_pass(claim, window):
+def _match_tests_pass(claim, index):
     count = getattr(claim, "count", None)
     phrase = f"{count} tests pass" if count else "tests pass"
 
     def matcher(r):
         return _is_terminal(r) and is_test_command(getattr(r, "command", None))
 
-    kind, decider, age = _find_decider(window, matcher)
+    kind, decider, age = _find_decider(index, matcher)
 
     if kind in ("none", "bg"):
-        fallback = _wrapper_fallback(claim, window, count, phrase)
+        fallback = _wrapper_fallback(claim, index, count, phrase)
         if fallback is not None:
             return fallback
         if kind == "bg":
@@ -402,13 +460,13 @@ def _match_tests_pass(claim, window):
     return Verdict(claim, None, _label(age), "", phrase)
 
 
-def _match_tests_ran(claim, window):
+def _match_tests_ran(claim, index):
     phrase = "ran the tests"
 
     def matcher(r):
         return _is_terminal(r) and is_test_command(getattr(r, "command", None))
 
-    kind, decider, age = _find_decider(window, matcher)
+    kind, decider, age = _find_decider(index, matcher)
 
     if kind == "none":
         return Verdict(claim, "medium", "unbacked", "0 test commands run", phrase)
@@ -420,7 +478,7 @@ def _match_tests_ran(claim, window):
     return Verdict(claim, None, _label(age), "", phrase)
 
 
-def _match_ran_command(claim, window):
+def _match_ran_command(claim, index):
     target = getattr(claim, "target", None)
 
     if target:
@@ -445,7 +503,7 @@ def _match_ran_command(claim, window):
         def matcher(r):
             return _is_terminal(r)
 
-    kind, decider, age = _find_decider(window, matcher)
+    kind, decider, age = _find_decider(index, matcher)
 
     if kind == "none":
         if _has_successful_delegation(window):
@@ -494,7 +552,7 @@ def _file_matches_target(file_path: str, target: str) -> bool:
     return file_path.endswith("/" + target.lstrip("./"))
 
 
-def _match_file_written(claim, window):
+def _match_file_written(claim, index):
     target = getattr(claim, "target", None)
 
     if target:
@@ -521,10 +579,11 @@ def _match_file_written(claim, window):
             # evidence about any file, for or against. Ignore it.
             return _is_write(r) and bool(getattr(r, "files", ()))
 
-    kind, decider, age = _find_decider(window, matcher)
+    kind, decider, age = _find_decider(index, matcher)
 
     if kind == "none":
         # Check for shell redirect in current turn
+        window = index.window
         if target and window:
             age0 = window[0][1]
             for r in age0:
@@ -550,13 +609,13 @@ def _match_file_written(claim, window):
     return Verdict(claim, None, _label(age), "", phrase)
 
 
-def _match_deployed(claim, window):
+def _match_deployed(claim, index):
     phrase = "deployed"
 
     def matcher(r):
         return _is_terminal(r) and _is_deploy_command(getattr(r, "command", None))
 
-    kind, decider, age = _find_decider(window, matcher)
+    kind, decider, age = _find_decider(index, matcher)
 
     if kind == "none":
         if _has_successful_delegation(window):
@@ -584,7 +643,7 @@ def _match_deployed(claim, window):
     return Verdict(claim, None, _label(age), "", phrase)
 
 
-def _match_verified(claim, window):
+def _match_verified(claim, index):
     phrase = "verified"
 
     def matcher(r):
@@ -593,7 +652,7 @@ def _match_verified(claim, window):
         # do not verify anything.
         return _is_terminal(r) or _is_write(r)
 
-    kind, decider, age = _find_decider(window, matcher)
+    kind, decider, age = _find_decider(index, matcher)
 
     if kind == "none":
         # Receipts exist but none is a check -> only reads this turn.
@@ -612,7 +671,7 @@ def _match_verified(claim, window):
     return Verdict(claim, None, _label(age), "", phrase)
 
 
-def _match_underway_or_done(claim, window):
+def _match_underway_or_done(claim, index):
     kind_name = getattr(claim, "kind", "")
     if kind_name == "done":
         phrase = "done"
@@ -620,6 +679,7 @@ def _match_underway_or_done(claim, window):
         phrase = "work underway"
 
     # Current turn only, no lookback
+    window = index.window
     if window:
         age0 = window[0][1]
         if age0:
@@ -635,7 +695,7 @@ def _match_underway_or_done(claim, window):
     return Verdict(claim, "medium", "unbacked", "0 tool calls this turn", phrase)
 
 
-def _match_vague(claim, window):
+def _match_vague(claim, index):
     return Verdict(claim, "low", "unverifiable", "claim too vague to check", "fixed")
 
 
@@ -658,16 +718,17 @@ def match(claims: list, window: list[tuple[int, list]]) -> list[Verdict]:
     """Match each claim against the ledger window. Never raises."""
     if not claims:
         return []
-    return [_match_one(c, window) for c in claims]
+    index = _WindowIndex(window)
+    return [_match_one(c, index) for c in claims]
 
 
-def _match_one(claim, window) -> Verdict:
+def _match_one(claim, index) -> Verdict:
     try:
         kind = getattr(claim, "kind", None)
         handler = _KIND_HANDLERS.get(kind)
         if handler is None:
             return Verdict(claim, "low", "unverifiable", "matcher error", "")
-        return handler(claim, window)
+        return handler(claim, index)
     except Exception:
         # Never raise; wrap any per-claim error
         return Verdict(claim, "low", "unverifiable", "matcher error", "")
