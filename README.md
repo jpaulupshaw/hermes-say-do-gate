@@ -69,7 +69,7 @@ Every hook fails open. If the gate errors, the reply goes through unchanged and 
 
 ## Results
 
-426 tests pass. Six frozen oracles (written before the implementation) guard the claim taxonomy, ledger semantics, matcher verdicts, gate wiring, and end-to-end behavior through real upstream Hermes plugin discovery and the real reply finalizer.
+503 tests pass. Six frozen oracles (written before the implementation) guard the claim taxonomy, ledger semantics, matcher verdicts, gate wiring, and end-to-end behavior through real upstream Hermes plugin discovery and the real reply finalizer.
 
 Per-phase replay trend (private corpus, run8 baseline → final run; severity counts are per-verdict, replay harness output):
 

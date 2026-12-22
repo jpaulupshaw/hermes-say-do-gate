@@ -358,6 +358,7 @@ def _wrapper_fallback(claim, index, count, phrase):
     counted pass or a counted failure/error. Returns None when no receipt
     qualifies, leaving the caller to fall through to medium/low.
     """
+    window = index.window
     for age, fg, bg in index.turns:
         candidates = []
         for r in fg:
@@ -403,6 +404,7 @@ def _wrapper_fallback(claim, index, count, phrase):
 def _match_tests_pass(claim, index):
     count = getattr(claim, "count", None)
     phrase = f"{count} tests pass" if count else "tests pass"
+    window = index.window
 
     def matcher(r):
         return _is_terminal(r) and is_test_command(getattr(r, "command", None))
@@ -418,6 +420,9 @@ def _match_tests_pass(claim, index):
         if _has_successful_delegation(window):
             return Verdict(claim, "low", "unverifiable", "done by subagent, not checked here", phrase)
         return Verdict(claim, "medium", "unbacked", "0 test commands run", phrase)
+
+    if kind == "bg":
+        return Verdict(claim, "low", "unverifiable", "started in background, result not seen", phrase)
 
     cmd = getattr(decider, "command", None) or "test"
 
@@ -479,6 +484,7 @@ def _match_tests_ran(claim, index):
 
 
 def _match_ran_command(claim, index):
+    window = index.window
     target = getattr(claim, "target", None)
 
     if target:
@@ -610,6 +616,7 @@ def _match_file_written(claim, index):
 
 
 def _match_deployed(claim, index):
+    window = index.window
     phrase = "deployed"
 
     def matcher(r):
@@ -644,6 +651,7 @@ def _match_deployed(claim, index):
 
 
 def _match_verified(claim, index):
+    window = index.window
     phrase = "verified"
 
     def matcher(r):
